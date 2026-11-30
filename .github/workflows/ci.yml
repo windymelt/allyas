@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # release.yml runs the same checks and builds before publishing a release.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: sbt/setup-sbt@20cf087132cf939c160f0e53f87ba33634003e3e # v1.5.16
+      # sbt 2 joins its arguments into one command line, so the tasks are
+      # passed as a single semicolon-separated command.
+      - name: Lint, compile and test
+        run: sbt "scruffFmtCheck; scalafixAll --check; compile; test"
+
+  build:
+    needs: compile
+    name: ${{ matrix.job }} (${{ matrix.runner }}, ${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: build-linux, runner: ubuntu-latest, target: x86_64-linux, script: ./build-with-container.sh }
+          - { job: build-linux, runner: ubuntu-24.04-arm, target: aarch64-linux, script: ./build-with-container.sh }
+          - { job: build-macos, runner: macos-26-intel, target: x86_64-macos, script: ./build.sh }
+          - { job: build-macos, runner: macos-latest, target: aarch64-macos, script: ./build.sh }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: sbt/setup-sbt@20cf087132cf939c160f0e53f87ba33634003e3e # v1.5.16
+
+      - name: Build native binary
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: ${{ matrix.script }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ally-${{ matrix.target }}
+          path: ally
