@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  # CI's checks gate the builds, so a tag on a commit that fails them is not
+  # released.
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # attest-build-provenance signs with an OIDC token and writes the
+      # attestation to the repository.
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+
+      # CI names each artifact ally-<target>.
+      - name: Prepare release assets
+        run: |
+          mkdir release
+          for dir in artifacts/ally-*; do
+            name=$(basename "$dir")
+            chmod +x "$dir/ally"
+            mv "$dir/ally" "release/ally-${GITHUB_REF_NAME#v}-${name#ally-}"
+          done
+
+      # sha256sum output format, so consumers can verify with
+      # `sha256sum --check --ignore-missing checksums.txt`.
+      - name: Generate checksums
+        run: |
+          cd release
+          sha256sum ally-* > checksums.txt
+
+      # Proves each binary was produced by this workflow run. Consumers verify
+      # with `gh attestation verify <file> --repo windymelt/allyas`.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/ally-*
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          generate_release_notes: true
+          files: release/*
